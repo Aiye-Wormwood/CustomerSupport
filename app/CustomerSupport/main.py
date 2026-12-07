@@ -172,26 +172,42 @@ async def invoke(payload, context):
     log.info(f"Session ID: {session_id}")
     log.info(f"Request headers keys: {list(headers_lower.keys())}")
 
-    # Try multiple ways to get the authorization token
+    # AgentCore authorizer automatically extracts user info from JWT
+    # The authorization is handled by the CUSTOM_JWT authorizer, so we
+    # get the authenticated user_id from a custom header added by AgentCore
+    user_id_header = headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-user-id')
+
+    if user_id_header:
+        user_id = user_id_header
+        log.info(f"User ID from AgentCore header: {user_id}")
+    else:
+        # Fallback: try to get token and extract user_id manually
+        auth_header = (
+            headers_lower.get('authorization') or
+            headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authorization') or
+            payload.get('authorization') or
+            ''
+        )
+
+        log.info(f"Auth header found: {bool(auth_header)}")
+        if auth_header and len(auth_header) > 20:
+            log.info(f"Auth header (first 20 chars): {auth_header[:20]}...")
+
+        if not auth_header:
+            raise Exception("No authorization header found. CUSTOM_JWT authorizer should have validated the request.")
+
+        user_id = extract_user_id(auth_header)
+
+    if not session_id or not user_id:
+        raise ValueError("session_id and user_id are required.")
+
+    # For memory and gateway, we still need the token if available
     auth_header = (
         headers_lower.get('authorization') or
         headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authorization') or
         payload.get('authorization') or
         ''
     )
-
-    log.info(f"Auth header found: {bool(auth_header)}")
-    if auth_header:
-        # Log first 20 chars for debugging
-        log.info(f"Auth header (first 20 chars): {auth_header[:20]}...")
-
-    if not auth_header:
-        raise Exception("No authorization header found. Use --bearer-token flag.")
-
-    user_id = extract_user_id(auth_header)
-
-    if not session_id or not user_id:
-        raise ValueError("session_id and user_id are required. Pass --session-id and --bearer-token when invoking.")
 
     agent = get_or_create_agent(session_id, user_id, auth_header)
     stream = agent.stream_async(payload.get("prompt"))
