@@ -111,14 +111,18 @@ def get_or_create_agent(session_id, user_id, auth_header):
     if key not in _agents:
         session_manager = get_memory_session_manager(session_id, user_id)
 
-        # One MCP client: the AgentCore Gateway (web search)
-        mcp_clients = [get_gateway_mcp_client(auth_header)]
+        # Build tools list: local tools + MCP Gateway (if available)
         tools = [get_return_policy, get_product_info, get_warranty]
 
-        # Add the Gateway's tools
-        for mcp_client in mcp_clients:
-            if mcp_client:
-                tools.append(mcp_client)
+        # Try to add Gateway MCP client (may fail if no auth_header)
+        try:
+            gateway_client = get_gateway_mcp_client(auth_header)
+            if gateway_client:
+                tools.append(gateway_client)
+                log.info("Gateway MCP client added")
+        except Exception as e:
+            log.warning(f"Failed to initialize Gateway MCP client: {e}")
+            log.info("Agent will work with local tools only")
 
         _agents[key] = Agent(
             model=load_model(),
