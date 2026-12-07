@@ -139,19 +139,25 @@ def extract_user_id(auth_header) -> str | None:
     namespace depend on pool configuration instead of on identity. `email` is
     only available from an ID token — an access token carries no such claim.
     """
-    if auth_header and auth_header.startswith("Bearer "):
-        try:
-            token = auth_header.split(" ", 1)[1]
-            claims = jwt.decode(token, options={"verify_signature": False})
-            # Stable subject first; email only if an ID token was supplied.
-            user_id = claims.get("sub") or claims.get("email")
-            if user_id:
-                return user_id
-        except Exception as e:
-            log.warning(f"Failed to decode JWT for user_id: {e}")
-    else:
-        log.info(f"No Bearer token found. Auth header present: {auth_header is not None}")
+    if not auth_header:
+        log.warning("No authorization header provided")
         raise Exception("No authorization header")
+
+    # Handle "Bearer TOKEN" format
+    token = auth_header
+    if auth_header.startswith("Bearer "):
+        token = auth_header.split(" ", 1)[1]
+
+    try:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        # Stable subject first; email only if an ID token was supplied.
+        user_id = claims.get("sub") or claims.get("email")
+        if user_id:
+            log.info(f"Extracted user_id: {user_id}")
+            return user_id
+    except Exception as e:
+        log.warning(f"Failed to decode JWT for user_id: {e}")
+        raise Exception(f"Failed to decode JWT: {e}")
 
 @app.entrypoint
 async def invoke(payload, context):
@@ -163,16 +169,21 @@ async def invoke(payload, context):
     # Normalize header keys to lowercase for case-insensitive lookup
     headers_lower = {k.lower(): v for k, v in request_headers.items()}
 
+    log.info(f"Session ID: {session_id}")
+    log.info(f"Request headers keys: {list(headers_lower.keys())}")
+
     # Try multiple ways to get the authorization token
     auth_header = (
-        headers_lower.get('authorization', '') or
-        headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authorization', '') or
-        payload.get('authorization', '')
+        headers_lower.get('authorization') or
+        headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authorization') or
+        payload.get('authorization') or
+        ''
     )
 
-    log.info(f"Session ID: {session_id}")
-    log.info(f"Auth header present: {bool(auth_header)}")
-    log.info(f"Request headers: {list(headers_lower.keys())}")
+    log.info(f"Auth header found: {bool(auth_header)}")
+    if auth_header:
+        # Log first 20 chars for debugging
+        log.info(f"Auth header (first 20 chars): {auth_header[:20]}...")
 
     if not auth_header:
         raise Exception("No authorization header found. Use --bearer-token flag.")
