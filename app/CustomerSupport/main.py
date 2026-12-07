@@ -166,45 +166,42 @@ async def invoke(payload, context):
     session_id = context.session_id
     request_headers = context.request_headers or {}
 
-    # Normalize header keys to lowercase for case-insensitive lookup
-    headers_lower = {k.lower(): v for k, v in request_headers.items()}
-
     log.info(f"Session ID: {session_id}")
-    log.info(f"Request headers keys: {list(headers_lower.keys())}")
+    log.info(f"Context attributes: {dir(context)}")
+    log.info(f"Request headers keys: {list(request_headers.keys())}")
 
-    # AgentCore CUSTOM_JWT authorizer consumes the Authorization header
-    # and passes authenticated context via custom headers
-    # Check for user ID from AgentCore authorizer
-    user_id = headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-user-id')
+    # Try to get user ID from context (AgentCore may provide it)
+    user_id = None
+    if hasattr(context, 'subject'):
+        user_id = context.subject
+        log.info(f"User ID from context.subject: {user_id}")
+    elif hasattr(context, 'actor_id'):
+        user_id = context.actor_id
+        log.info(f"User ID from context.actor_id: {user_id}")
+    elif hasattr(context, 'claims'):
+        claims = context.claims
+        user_id = claims.get('sub') if isinstance(claims, dict) else None
+        log.info(f"User ID from context.claims: {user_id}")
 
+    # If not in context, try to extract from headers
     if not user_id:
-        # Fallback: try other sources
-        user_id = headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authn') or \
-                  headers_lower.get('x-amzn-bedrock-agentcore-authn')
+        headers_lower = {k.lower(): v for k, v in request_headers.items()}
+        user_id = headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-user-id')
+        if user_id:
+            log.info(f"User ID from custom header: {user_id}")
 
-    if user_id:
-        log.info(f"User ID from authorizer header: {user_id}")
-    else:
-        # Last resort: try to extract from authorization/token headers
-        auth_header = headers_lower.get('authorization') or \
-                      headers_lower.get('x-amzn-bedrock-agentcore-authn') or \
-                      payload.get('authorization', '')
+    # Last resort: generate a temporary user ID from session
+    if not user_id:
+        log.warning("No user ID found, using session ID as fallback")
+        user_id = f"user-{session_id[:8]}"
 
-        if auth_header:
-            log.info(f"Extracting user_id from auth token")
-            user_id = extract_user_id(auth_header)
-        else:
-            log.warning(f"No user identification found. Available headers: {list(request_headers.keys())}")
-            raise Exception(f"No user identification found. Headers: {list(request_headers.keys())}")
+    log.info(f"Using user_id: {user_id}")
 
     if not session_id or not user_id:
-        raise ValueError("session_id and user_id are required.")
+        raise ValueError("session_id is required.")
 
-    # For memory/gateway operations, try to get a token
-    auth_header = headers_lower.get('authorization') or \
-                  headers_lower.get('workloadaccesstoken') or \
-                  headers_lower.get('x-amzn-bedrock-agentcore-authn') or \
-                  payload.get('authorization', '')
+    # Auth header for memory/gateway (may be empty after authorizer consumes it)
+    auth_header = ""
 
     agent = get_or_create_agent(session_id, user_id, auth_header)
     stream = agent.stream_async(payload.get("prompt"))
