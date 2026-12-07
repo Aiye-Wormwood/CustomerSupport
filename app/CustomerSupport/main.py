@@ -170,44 +170,44 @@ async def invoke(payload, context):
     headers_lower = {k.lower(): v for k, v in request_headers.items()}
 
     log.info(f"Session ID: {session_id}")
-    log.info(f"Request headers keys: {list(headers_lower.keys())}")
+    log.info(f"All request headers: {request_headers}")
+    log.info(f"Request headers keys (lowercased): {list(headers_lower.keys())}")
 
-    # AgentCore authorizer automatically extracts user info from JWT
-    # The authorization is handled by the CUSTOM_JWT authorizer, so we
-    # get the authenticated user_id from a custom header added by AgentCore
-    user_id_header = headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-user-id')
+    # Try to get authorization token from multiple sources
+    # The CUSTOM_JWT authorizer passes the token itself, not a user_id header
+    auth_header = None
 
-    if user_id_header:
-        user_id = user_id_header
-        log.info(f"User ID from AgentCore header: {user_id}")
-    else:
-        # Fallback: try to get token and extract user_id manually
-        auth_header = (
-            headers_lower.get('authorization') or
-            headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authorization') or
-            payload.get('authorization') or
-            ''
-        )
+    # Check all possible header names for the token
+    for header_name in ['authorization', 'x-amzn-bedrock-agentcore-runtime-custom-authorization',
+                        'x-amzn-bedrock-agentcore-authn']:
+        if header_name in headers_lower:
+            auth_header = headers_lower[header_name]
+            log.info(f"Found auth header in: {header_name}")
+            break
 
-        log.info(f"Auth header found: {bool(auth_header)}")
-        if auth_header and len(auth_header) > 20:
-            log.info(f"Auth header (first 20 chars): {auth_header[:20]}...")
+    # Also check original case headers
+    if not auth_header:
+        for header_name in request_headers.keys():
+            if 'authorization' in header_name.lower():
+                auth_header = request_headers[header_name]
+                log.info(f"Found auth header (original case) in: {header_name}")
+                break
 
-        if not auth_header:
-            raise Exception("No authorization header found. CUSTOM_JWT authorizer should have validated the request.")
+    # Try payload as fallback
+    if not auth_header:
+        auth_header = payload.get('authorization', '')
 
-        user_id = extract_user_id(auth_header)
+    log.info(f"Auth header found: {bool(auth_header)}")
+    if auth_header and len(auth_header) > 20:
+        log.info(f"Auth header (first 50 chars): {auth_header[:50]}...")
+
+    if not auth_header:
+        raise Exception(f"No authorization header found in headers: {list(request_headers.keys())}")
+
+    user_id = extract_user_id(auth_header)
 
     if not session_id or not user_id:
         raise ValueError("session_id and user_id are required.")
-
-    # For memory and gateway, we still need the token if available
-    auth_header = (
-        headers_lower.get('authorization') or
-        headers_lower.get('x-amzn-bedrock-agentcore-runtime-custom-authorization') or
-        payload.get('authorization') or
-        ''
-    )
 
     agent = get_or_create_agent(session_id, user_id, auth_header)
     stream = agent.stream_async(payload.get("prompt"))
