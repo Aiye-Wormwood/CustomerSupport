@@ -12,7 +12,10 @@
       "platformVersion": "V2",
       "protocol": "HTTP",
       "requestHeaderAllowlist": [
-        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-User-Id"
+        "X-Amzn-Bedrock-AgentCore-Runtime-Custom-User-Id",
+        "Authorization",
+        "X-Amzn-Bedrock-AgentCore-Authn",
+        "Workloadaccesstoken"
       ],
       "authorizerType": "CUSTOM_JWT",
       "authorizerConfiguration": {
