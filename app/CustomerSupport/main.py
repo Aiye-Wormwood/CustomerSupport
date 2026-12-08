@@ -1,7 +1,7 @@
 from strands import Agent, tool
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from model.load import load_model
-from mcp_client.client import get_gateway_mcp_client
+from mcp_client.client import get_gateway_http_tools
 from memory.session import get_memory_session_manager
 import jwt
 
@@ -111,11 +111,16 @@ def get_or_create_agent(session_id, user_id, auth_header):
     if key not in _agents:
         session_manager = get_memory_session_manager(session_id, user_id)
 
-        # Build tools list: local tools only
-        # MCP Gateway client is omitted to avoid initialization issues
+        # Build tools list: local tools + direct HTTP gateway tools
         tools = [get_return_policy, get_product_info, get_warranty]
 
-        log.info(f"Creating agent with {len(tools)} local tools")
+        # Add HTTP-based gateway tools (bypasses Strands MCPClient initialization issue)
+        gateway_tools = get_gateway_http_tools(auth_header)
+        if gateway_tools:
+            tools.extend(gateway_tools)
+            log.info(f"Creating agent with {len(tools)} tools (3 local + {len(gateway_tools)} gateway HTTP)")
+        else:
+            log.info(f"Creating agent with {len(tools)} local tools only")
 
         _agents[key] = Agent(
             model=load_model(),
